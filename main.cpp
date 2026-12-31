@@ -10,7 +10,9 @@
 #include "ggml-metal.h"
 #endif
 
+#include "c2pa_sign.h"
 #include "common.h"
+#include "provenance.h"
 
 #include <algorithm>
 #include <assert.h>
@@ -4654,54 +4656,94 @@ void replaceAll(std::string &str, const std::string &from,
 }
 
 // thanks gpt3.5
-// Function to write a WAV file from floating-point data
-void writeWav(const char *filename, const std::vector<float> &data,
-              int sampleRate) {
+// Function to write a WAV file from floating-point data, with a latent
+// provenance disclosure in a custom "TORT" RIFF chunk (see provenance.h).
+// Chunk layout: RIFF / fmt / TORT (JSON) / data. Unknown chunks are ignored
+// by players, and the pad byte keeps chunks 2-byte aligned per RIFF spec.
+// Returns true only if a fully marked file (TORT chunk + signed C2PA
+// manifest) was written. Signing is mandatory: if it fails, no file
+// is written at all.
+bool writeWav(const char *filename, const std::vector<float> &data,
+              int sampleRate, const ProvenanceInfo &provenance) {
   // WAV file parameters
   int numChannels = 1;    // Mono
   int bitsPerSample = 32; // Float (32-bit)
   int byteRate = sampleRate * numChannels * bitsPerSample / 8;
   int blockAlign = numChannels * bitsPerSample / 8;
 
-  // Open the output file
+  const std::string provenanceJson = provenance_to_json(provenance);
+  const size_t dataSize = data.size() * sizeof(float);
+  const size_t tortSize = provenanceJson.size();
+  // RIFF chunk sizes are uint32; refuse anything that cannot be represented.
+  if (dataSize > 0xffffffffu || tortSize > 0xffffffffu) {
+    std::cerr << "Error: output too large for RIFF format." << std::endl;
+    return false;
+  }
+  const uint32_t tortPad = (tortSize % 2 != 0) ? 1u : 0u;
+  const uint32_t fileSize =
+      36u + static_cast<uint32_t>(tortSize) + tortPad + static_cast<uint32_t>(dataSize);
+
+  // Build the TORT-marked WAV in memory so the C2PA signer can
+  // consume it as a stream and produce the final file.
+  std::vector<unsigned char> wav;
+  wav.reserve(fileSize + 8);
+  auto appendBytes = [&wav](const void *src, size_t n) {
+    const unsigned char *bytes = static_cast<const unsigned char *>(src);
+    wav.insert(wav.end(), bytes, bytes + n);
+  };
+  auto appendU16LE = [&wav](uint16_t value) {
+    wav.push_back(static_cast<unsigned char>(value & 0xff));
+    wav.push_back(static_cast<unsigned char>((value >> 8) & 0xff));
+  };
+  auto appendU32LE = [&wav](uint32_t value) {
+    wav.push_back(static_cast<unsigned char>(value & 0xff));
+    wav.push_back(static_cast<unsigned char>((value >> 8) & 0xff));
+    wav.push_back(static_cast<unsigned char>((value >> 16) & 0xff));
+    wav.push_back(static_cast<unsigned char>((value >> 24) & 0xff));
+  };
+
+  appendBytes("RIFF", 4);
+  appendU32LE(fileSize);
+  appendBytes("WAVE", 4);
+
+  appendBytes("fmt ", 4);
+  appendU32LE(16);
+  appendU16LE(3); // Floating point PCM
+  appendU16LE(static_cast<uint16_t>(numChannels));
+  appendU32LE(static_cast<uint32_t>(sampleRate));
+  appendU32LE(static_cast<uint32_t>(byteRate));
+  appendU16LE(static_cast<uint16_t>(blockAlign));
+  appendU16LE(static_cast<uint16_t>(bitsPerSample));
+
+  appendBytes("TORT", 4);
+  appendU32LE(static_cast<uint32_t>(tortSize));
+  appendBytes(provenanceJson.data(), tortSize);
+  if (tortPad) wav.push_back('\0');
+
+  appendBytes("data", 4);
+  appendU32LE(static_cast<uint32_t>(dataSize));
+  appendBytes(data.data(), dataSize);
+
+  std::vector<unsigned char> signedWav;
+  std::string signError;
+  if (!c2pa_sign_wav(wav, provenance, signedWav, signError)) {
+    std::cerr << "Error: C2PA signing failed (" << signError
+              << "); no output file written." << std::endl;
+    return false;
+  }
+  wav.swap(signedWav);
+
   std::ofstream outFile(filename, std::ios::binary);
   if (!outFile.is_open()) {
     std::cerr << "Error opening output file." << std::endl;
-    return;
+    return false;
   }
-
-  // Write the WAV header
-  // RIFF header
-  outFile.write("RIFF", 4);
-  int fileSize =
-      36 + data.size() * sizeof(float); // Size of the entire file minus 8 bytes
-  outFile.write(reinterpret_cast<const char *>(&fileSize), 4);
-  outFile.write("WAVE", 4);
-
-  // Format subchunk
-  outFile.write("fmt ", 4);
-  int fmtSize = 16;
-  outFile.write(reinterpret_cast<const char *>(&fmtSize), 4);
-  int audioFormat = 3; // Floating point PCM
-  outFile.write(reinterpret_cast<const char *>(&audioFormat), 2);
-  outFile.write(reinterpret_cast<const char *>(&numChannels), 2);
-  outFile.write(reinterpret_cast<const char *>(&sampleRate), 4);
-  outFile.write(reinterpret_cast<const char *>(&byteRate), 4);
-  outFile.write(reinterpret_cast<const char *>(&blockAlign), 2);
-  outFile.write(reinterpret_cast<const char *>(&bitsPerSample), 2);
-
-  // Data subchunk
-  outFile.write("data", 4);
-  int dataSize = data.size() * sizeof(float);
-  outFile.write(reinterpret_cast<const char *>(&dataSize), 4);
-
-  // Write the audio data
-  outFile.write(reinterpret_cast<const char *>(data.data()), dataSize);
-
-  // Close the file
+  outFile.write(reinterpret_cast<const char *>(wav.data()),
+                static_cast<std::streamsize>(wav.size()));
   outFile.close();
 
   std::cout << "WAV file saved successfully. :^)" << std::endl;
+  return true;
 }
 
 // trims latents to no more than 8 calm tokens at the end
@@ -6375,16 +6417,50 @@ int main(int argc, char **argv) {
 
   // Parse command line arguments
   for (int i = 1; i < argc; ++i) {
-    if (std::string(argv[i]) == "--voice") {
-      voicePath = argv[i + 1];
-    } else if (std::string(argv[i]) == "--message") {
-      message = argv[i + 1];
-    } else if (std::string(argv[i]) == "--output") {
-      outputPath = argv[i + 1];
-    } else if (std::string(argv[i]) == "--seed") {
-      generator.seed(std::stoi(argv[i + 1]));
-    } else if (std::string(argv[i]) == "--time") {
+    std::string arg = argv[i];
+    if (arg == "--help" || arg == "-h") {
+      std::cout
+          << "Usage: tortoise [--message TEXT] [--voice FILE] "
+             "[--output FILE] [--seed N] [--time]\n"
+          << "\n"
+          << "  --message  Text to generate; lowercase letters, spaces, and "
+             "punctuation only. (default: \"this is a test message.\")\n"
+          << "  --voice    Voice conditioning file. "
+             "(default: \"../models/mol.bin\")\n"
+          << "  --output   Output WAV path. (default: \"./output.wav\")\n"
+          << "  --seed     Seed for generation RNG. (default: system time)\n"
+          << "  --time     Print generation time.\n"
+          << "  --version  Print version and exit.\n"
+          << "\n"
+          << "Output WAV files always carry a latent provenance "
+             "disclosure (\"TORT\" chunk) and a signed C2PA manifest. "
+             "Verify one with tools/verify/verify.py\n"
+          << "Version: " << TORTOISE_VERSION << "\n";
+      return 0;
+    } else if (arg == "--version") {
+      std::cout << TORTOISE_VERSION << "\n";
+      return 0;
+    } else if (arg == "--time") {
       timeResult = true;
+    } else if (arg == "--voice" || arg == "--message" || arg == "--output" ||
+               arg == "--seed") {
+      if (i + 1 >= argc) {
+        std::cerr << "Error: " << arg << " requires a value.\n";
+        return 1;
+      }
+      std::string value = argv[++i];
+      if (arg == "--voice") {
+        voicePath = value;
+      } else if (arg == "--message") {
+        message = value;
+      } else if (arg == "--output") {
+        outputPath = value;
+      } else if (arg == "--seed") {
+        generator.seed(std::stoi(value));
+      }
+    } else {
+      std::cerr << "Error: unknown argument: " << arg << " (try --help)\n";
+      return 1;
     }
   }
 
@@ -6430,10 +6506,10 @@ int main(int argc, char **argv) {
     std::cout << "Time taken: " << duration_ms << " milliseconds" << std::endl;
   }
 
-  writeWav(outputPath.c_str(), audio, 24000);
-  std::cout << std::endl << std::endl;
-  std::cout << "Please consider donating :^)" << std::endl
-            << "https://ko-fi.com/johnbalis" << std::endl;
+  ProvenanceInfo provenance = provenance_make();
+  if (!writeWav(outputPath.c_str(), audio, 24000, provenance)) {
+    return 1;
+  }
 
   return 0;
 }

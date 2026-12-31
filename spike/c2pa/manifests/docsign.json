@@ -1,0 +1,28 @@
+{
+  "claim_version": 2,
+  "alg": "es256",
+  "private_key": "../certs/docsign/leaf.key",
+  "sign_cert": "../certs/docsign/leaf.pem",
+  "claim_generator": "tortoise.cpp 0.1.0+81110c2",
+  "claim_generator_info": [
+    {
+      "name": "tortoise.cpp",
+      "version": "0.1.0+81110c2"
+    }
+  ],
+  "assertions": [
+    {
+      "label": "c2pa.actions.v2",
+      "data": {
+        "actions": [
+          {
+            "action": "c2pa.created",
+            "softwareAgent": "tortoise.cpp 0.1.0+81110c2",
+            "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"
+          }
+        ],
+        "allActionsIncluded": true
+      }
+    }
+  ]
+}

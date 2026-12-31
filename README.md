@@ -1,4 +1,4 @@
-# tortoise.cpp: GGML implementation of tortoise-tts ([Support Development Here!](https://ko-fi.com/johnbalis))
+# tortoise.cpp: GGML implementation of tortoise-tts
 
 ![a menacing sea turtle in the ocean; mascot for tortoise.cpp](https://github.com/balisujohn/tortoise.cpp/blob/master/assets/tortoiselogo.png?raw=true)
 
@@ -8,7 +8,10 @@ clone the repository with the following command
 git clone --recursive https://github.com/balisujohn/tortoise.cpp.git
 ````
 # Compiling
-For now, CUDA and CPU only. To compile:
+For now, CUDA and CPU only. Building requires a Rust toolchain
+(`cargo`) and `cmake`: every output is signed with C2PA, built from
+the vendored `third_party/c2pa-rs` source. At runtime, the `openssl`
+command is also needed once to create a local signing key. To compile:
 
 ## Compile for CPU (works on Linux x86 and Mac ARM)
 ````
@@ -59,6 +62,46 @@ arguments:
   --output            Specifies the path where the generated wav file will be saved.                 (default: "./output.wav")
   --seed              Specifies the seed for psuedorandom number generation, used in autoregressive sampling and diffusion sampling (default: system time seed)
 ````
+
+# Provenance
+
+Generated WAV files include a latent provenance disclosure in a `TORT`
+RIFF chunk: provider, system name and version, creation time, a unique
+ID, and whether the content was created or altered. Every output is
+also signed with a C2PA manifest (built from the vendored
+`third_party/c2pa-rs` source). The marks are self-reported metadata
+embedded in the file; their presence does not prove who created the
+audio, and their absence does not prove the audio is not AI-generated.
+If signing fails, no output file is written.
+
+Verify a file from the command line (Python 3, standard library only):
+
+````
+python3 tools/verify/verify.py output.wav
+python3 tools/verify/verify.py https://example.com/output.wav
+````
+
+Or start a local verifier server and upload a file in your browser.
+It binds to 127.0.0.1 only and processes uploads in memory; nothing
+is saved, sent, or logged:
+
+````
+python3 tools/verify/server.py --port 8080
+# open http://127.0.0.1:8080/
+````
+
+An API is also available: `POST /api/verify` with raw WAV bytes, or
+`GET /api/verify?url=...`, both returning JSON.
+
+Report verifier problems with the
+[pre-filled feedback issue](https://github.com/balisujohn/tortoise.cpp/issues/new?template=verifier-feedback.md).
+Please do not attach files containing personal information.
+
+Licensees and distributors are responsible for their own obligations
+under California Business and Professions Code §§22757.2–22757.3
+(disclosure verification tool and latent disclosure in generated
+media). This notice is informational; the MIT terms below are
+unchanged.
 
 # How to add voices
 
