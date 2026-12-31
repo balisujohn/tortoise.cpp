@@ -1,0 +1,28 @@
+[package]
+name = "uuid-rng-internal"
+version = "1.30.0"
+edition = "2021"
+authors = [
+    "uuid-rs contributors"
+]
+categories = [
+    "data-structures",
+    "no-std",
+    "parser-implementations",
+    "wasm"
+]
+description = "Private implementation details of the uuid crate."
+documentation = "https://docs.rs/uuid"
+repository = "https://github.com/uuid-rs/uuid"
+license = "Apache-2.0 OR MIT"
+
+[features]
+js = ["getrandom", "getrandom/wasm_js"]
+
+[dependencies.getrandom]
+version = "0.4.3"
+optional = true
+
+[dependencies.rand]
+version = "0.10"
+optional = true

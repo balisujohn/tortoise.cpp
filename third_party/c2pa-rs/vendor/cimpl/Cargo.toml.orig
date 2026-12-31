@@ -1,0 +1,24 @@
+[package]
+authors = [
+  "Gavin Peacock <gpeacock@adobe.com>",
+  "Tania Mathern <tmathern@adobe.com>",
+]
+categories = ["api-bindings", "development-tools::ffi"]
+description = "Simple C implementations from Rust - FFI utilities and macros for creating safe, ergonomic C bindings"
+documentation = "https://docs.rs/cimpl"
+edition = "2021"
+homepage = "https://github.com/contentauth/cimpl"
+keywords = ["ffi", "bindings", "c", "utilities", "macros"]
+license = "MIT OR Apache-2.0"
+name = "cimpl"
+readme = "README.md"
+repository = "https://github.com/contentauth/cimpl"
+rust-version = "1.96.0"
+version = "0.4.3"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+
+[dev-dependencies]
