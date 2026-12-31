@@ -1,0 +1,162 @@
+/*
+ * // Copyright (c) Radzivon Bartoshyk 9/2025. All rights reserved.
+ * //
+ * // Redistribution and use in source and binary forms, with or without modification,
+ * // are permitted provided that the following conditions are met:
+ * //
+ * // 1.  Redistributions of source code must retain the above copyright notice, this
+ * // list of conditions and the following disclaimer.
+ * //
+ * // 2.  Redistributions in binary form must reproduce the above copyright notice,
+ * // this list of conditions and the following disclaimer in the documentation
+ * // and/or other materials provided with the distribution.
+ * //
+ * // 3.  Neither the name of the copyright holder nor the names of its
+ * // contributors may be used to endorse or promote products derived from
+ * // this software without specific prior written permission.
+ * //
+ * // THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * // AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * // IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * // DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * // FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * // DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * // SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * // CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+// Generate with python3 notes/tan_kernel_bounds.py --emit.
+// Each row approximates tan(k*pi/128) by a ratio of two binary64 values
+// with relative error below 2^-100. Use (0,1) at zero and (1,0) at the pole.
+pub(crate) static PQ: crate::common::Al16<[(u64, u64); 128]> = crate::common::Al16([
+    (0x0000000000000000, 0x3ff0000000000000),
+    (0x3f9d525764d1056e, 0x3ff2a9b9cb115a01),
+    (0x3fb77e4f7a4aea14, 0x3ffde381a12e550c),
+    (0x3fbfe5f8400d2263, 0x3ffb06f59c353626),
+    (0x3fbc8f39895cdcad, 0x3ff21f81c53a993a),
+    (0x3fc2964af1b1abce, 0x3ff2d666fd3af5e6),
+    (0x3fd1061730c277d5, 0x3ffcb0f70ec29d38),
+    (0x3fd5c4df9c7948da, 0x3fff5d50b8502ad7),
+    (0x3fcf94c59c0f813c, 0x3ff3d89c9472018d),
+    (0x3fd7ee0a964de898, 0x3ffaa4201045e331),
+    (0x3fdd606825016ea4, 0x3ffd51c9679d4240),
+    (0x3fe066868100ae8f, 0x3ffda1c2bc075fa4),
+    (0x3fe148c94cfd382e, 0x3ffc7d4868eec6b4),
+    (0x3fd804ac6e586669, 0x3ff22d133b94c0d0),
+    (0x3fe63b1e36acf717, 0x3fff10cdfec18296),
+    (0x3fe19043be032532, 0x3ff6c4105902ccc6),
+    (0x3fe7c2739d82c09b, 0x3ffcae2b2953f4d8),
+    (0x3febf7dcf402745a, 0x3fff8c3238045f5f),
+    (0x3fe44c04cfbf67b8, 0x3ff5750783c24c50),
+    (0x3fecfe9d1dce8549, 0x3ffccd19b527c1f3),
+    (0x3ff0a34deb03675f, 0x3fff2099165379af),
+    (0x3ff04008469b5c56, 0x3ffcaf7bea661093),
+    (0x3febf1e49345a329, 0x3ff74fc64baff8bf),
+    (0x3fedd47169d7e823, 0x3ff78da173756396),
+    (0x3feaf75ccc94fb85, 0x3ff42dce591b0e12),
+    (0x3fef301858a065c9, 0x3ff62445a21183d9),
+    (0x3ff6e603c205b88c, 0x3ffee00306374be8),
+    (0x3ff676d35dd3e4dc, 0x3ffcc90086e7a513),
+    (0x3fed734ebd07acd9, 0x3ff1f156202c0d91),
+    (0x3ff90584df8b90c0, 0x3ffd01c6d609ea40),
+    (0x3ff9a01116fc44ec, 0x3ffc45eb156ecb91),
+    (0x3fefd8f8e20d5887, 0x3ff0b9aad0beabfd),
+    (0x3ff0000000000000, 0x3ff0000000000000),
+    (0x3ff0b9aad0beabfd, 0x3fefd8f8e20d5887),
+    (0x3ffc45eb156ecb91, 0x3ff9a01116fc44ec),
+    (0x3ffd01c6d609ea40, 0x3ff90584df8b90c0),
+    (0x3ff1f156202c0d91, 0x3fed734ebd07acd9),
+    (0x3ffcc90086e7a513, 0x3ff676d35dd3e4dc),
+    (0x3ffee00306374be8, 0x3ff6e603c205b88c),
+    (0x3ff62445a21183d9, 0x3fef301858a065c9),
+    (0x3ff42dce591b0e12, 0x3feaf75ccc94fb85),
+    (0x3ff78da173756396, 0x3fedd47169d7e823),
+    (0x3ff74fc64baff8bf, 0x3febf1e49345a329),
+    (0x3ffcaf7bea661093, 0x3ff04008469b5c56),
+    (0x3fff2099165379af, 0x3ff0a34deb03675f),
+    (0x3ffccd19b527c1f3, 0x3fecfe9d1dce8549),
+    (0x3ff5750783c24c50, 0x3fe44c04cfbf67b8),
+    (0x3fff8c3238045f5f, 0x3febf7dcf402745a),
+    (0x3ffcae2b2953f4d8, 0x3fe7c2739d82c09b),
+    (0x3ff6c4105902ccc6, 0x3fe19043be032532),
+    (0x3fff10cdfec18296, 0x3fe63b1e36acf717),
+    (0x3ff22d133b94c0d0, 0x3fd804ac6e586669),
+    (0x3ffc7d4868eec6b4, 0x3fe148c94cfd382e),
+    (0x3ffda1c2bc075fa4, 0x3fe066868100ae8f),
+    (0x3ffd51c9679d4240, 0x3fdd606825016ea4),
+    (0x3ffaa4201045e331, 0x3fd7ee0a964de898),
+    (0x3ff3d89c9472018d, 0x3fcf94c59c0f813c),
+    (0x3fff5d50b8502ad7, 0x3fd5c4df9c7948da),
+    (0x3ffcb0f70ec29d38, 0x3fd1061730c277d5),
+    (0x3ff2d666fd3af5e6, 0x3fc2964af1b1abce),
+    (0x3ff21f81c53a993a, 0x3fbc8f39895cdcad),
+    (0x3ffb06f59c353626, 0x3fbfe5f8400d2263),
+    (0x3ffde381a12e550c, 0x3fb77e4f7a4aea14),
+    (0x3ff2a9b9cb115a01, 0x3f9d525764d1056e),
+    (0x3ff0000000000000, 0x0000000000000000),
+    (0xbff2a9b9cb115a01, 0x3f9d525764d1056e),
+    (0xbffde381a12e550c, 0x3fb77e4f7a4aea14),
+    (0xbffb06f59c353626, 0x3fbfe5f8400d2263),
+    (0xbff21f81c53a993a, 0x3fbc8f39895cdcad),
+    (0xbff2d666fd3af5e6, 0x3fc2964af1b1abce),
+    (0xbffcb0f70ec29d38, 0x3fd1061730c277d5),
+    (0xbfff5d50b8502ad7, 0x3fd5c4df9c7948da),
+    (0xbff3d89c9472018d, 0x3fcf94c59c0f813c),
+    (0xbffaa4201045e331, 0x3fd7ee0a964de898),
+    (0xbffd51c9679d4240, 0x3fdd606825016ea4),
+    (0xbffda1c2bc075fa4, 0x3fe066868100ae8f),
+    (0xbffc7d4868eec6b4, 0x3fe148c94cfd382e),
+    (0xbff22d133b94c0d0, 0x3fd804ac6e586669),
+    (0xbfff10cdfec18296, 0x3fe63b1e36acf717),
+    (0xbff6c4105902ccc6, 0x3fe19043be032532),
+    (0xbffcae2b2953f4d8, 0x3fe7c2739d82c09b),
+    (0xbfff8c3238045f5f, 0x3febf7dcf402745a),
+    (0xbff5750783c24c50, 0x3fe44c04cfbf67b8),
+    (0xbffccd19b527c1f3, 0x3fecfe9d1dce8549),
+    (0xbfff2099165379af, 0x3ff0a34deb03675f),
+    (0xbffcaf7bea661093, 0x3ff04008469b5c56),
+    (0xbff74fc64baff8bf, 0x3febf1e49345a329),
+    (0xbff78da173756396, 0x3fedd47169d7e823),
+    (0xbff42dce591b0e12, 0x3feaf75ccc94fb85),
+    (0xbff62445a21183d9, 0x3fef301858a065c9),
+    (0xbffee00306374be8, 0x3ff6e603c205b88c),
+    (0xbffcc90086e7a513, 0x3ff676d35dd3e4dc),
+    (0xbff1f156202c0d91, 0x3fed734ebd07acd9),
+    (0xbffd01c6d609ea40, 0x3ff90584df8b90c0),
+    (0xbffc45eb156ecb91, 0x3ff9a01116fc44ec),
+    (0xbff0b9aad0beabfd, 0x3fefd8f8e20d5887),
+    (0xbff0000000000000, 0x3ff0000000000000),
+    (0xbfefd8f8e20d5887, 0x3ff0b9aad0beabfd),
+    (0xbff9a01116fc44ec, 0x3ffc45eb156ecb91),
+    (0xbff90584df8b90c0, 0x3ffd01c6d609ea40),
+    (0xbfed734ebd07acd9, 0x3ff1f156202c0d91),
+    (0xbff676d35dd3e4dc, 0x3ffcc90086e7a513),
+    (0xbff6e603c205b88c, 0x3ffee00306374be8),
+    (0xbfef301858a065c9, 0x3ff62445a21183d9),
+    (0xbfeaf75ccc94fb85, 0x3ff42dce591b0e12),
+    (0xbfedd47169d7e823, 0x3ff78da173756396),
+    (0xbfebf1e49345a329, 0x3ff74fc64baff8bf),
+    (0xbff04008469b5c56, 0x3ffcaf7bea661093),
+    (0xbff0a34deb03675f, 0x3fff2099165379af),
+    (0xbfecfe9d1dce8549, 0x3ffccd19b527c1f3),
+    (0xbfe44c04cfbf67b8, 0x3ff5750783c24c50),
+    (0xbfebf7dcf402745a, 0x3fff8c3238045f5f),
+    (0xbfe7c2739d82c09b, 0x3ffcae2b2953f4d8),
+    (0xbfe19043be032532, 0x3ff6c4105902ccc6),
+    (0xbfe63b1e36acf717, 0x3fff10cdfec18296),
+    (0xbfd804ac6e586669, 0x3ff22d133b94c0d0),
+    (0xbfe148c94cfd382e, 0x3ffc7d4868eec6b4),
+    (0xbfe066868100ae8f, 0x3ffda1c2bc075fa4),
+    (0xbfdd606825016ea4, 0x3ffd51c9679d4240),
+    (0xbfd7ee0a964de898, 0x3ffaa4201045e331),
+    (0xbfcf94c59c0f813c, 0x3ff3d89c9472018d),
+    (0xbfd5c4df9c7948da, 0x3fff5d50b8502ad7),
+    (0xbfd1061730c277d5, 0x3ffcb0f70ec29d38),
+    (0xbfc2964af1b1abce, 0x3ff2d666fd3af5e6),
+    (0xbfbc8f39895cdcad, 0x3ff21f81c53a993a),
+    (0xbfbfe5f8400d2263, 0x3ffb06f59c353626),
+    (0xbfb77e4f7a4aea14, 0x3ffde381a12e550c),
+    (0xbf9d525764d1056e, 0x3ff2a9b9cb115a01),
+]);

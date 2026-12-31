@@ -1,0 +1,37 @@
+[package]
+name = "nonempty-collections"
+version = "1.5.0"
+description = "Correct-by-construction non-empty collections."
+authors = ["Colin Woodbury <colin@fosskers.ca>"]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/fosskers/nonempty-collections"
+readme = "README.md"
+keywords = ["nonempty", "vector", "set", "map"]
+categories = ["data-structures"]
+
+[dependencies]
+arbitrary = { version = "1.4.2", optional = true }
+either = { version = "1.0", optional = true }
+futures-util = { version = "0.3", optional = true, default-features = false, features = ["alloc"] }
+indexmap = { version = "2.7", optional = true }
+itertools = { version = "0.15", optional = true, features = ["use_alloc"] }
+rand = { version = "0.10", optional = true }
+serde = { version = "1.0", features = ["serde_derive"], optional = true }
+
+[dev-dependencies]
+serde_json = "1.0"
+divan = "0.1"
+futures-executor = "0.3"
+maplit = "1.0"
+
+[[bench]]
+name = "vec"
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+arbitrary = ["dep:arbitrary", "indexmap/arbitrary"]
+futures = ["dep:futures-util"]

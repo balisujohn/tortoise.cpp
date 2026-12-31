@@ -1,0 +1,31 @@
+[package]
+authors = ["Gavin Peacock <gpeacock@adobe.com>"]
+description = "CBOR encoder/decoder: serde_cbor compatible with support for tagged types."
+edition = "2024"
+exclude = [".github/temp-bin/cargo-udeps"]
+homepage = "https://contentauthenticity.org"
+keywords = ["cbor", "metadata"]
+license = "MIT OR Apache-2.0"
+name = "c2pa_cbor"
+repository = "https://github.com/contentauth/c2pa-cbor"
+version = "0.78.2"
+
+[features]
+cose = []
+
+[dependencies]
+half = "2.0.0"                                         # for f16 support - until f16 is stabilized
+serde = { version = "1.0.217", features = ["derive"] }
+serde_bytes = "0.11"
+
+[dev-dependencies]
+coset = "0.4.2"         # temporary: differential tests for the `cose` feature only
+serde-transcode = "1.1"
+serde_json = "1.0.138"
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "wasi")))'.dev-dependencies]
+codspeed-criterion-compat = "4.3.0"
+
+[[bench]]
+harness = false
+name = "cbor_perf"

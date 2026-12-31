@@ -1,0 +1,90 @@
+[package]
+name = "codspeed-criterion-compat"
+version = "6.2.0"
+rust-version = "1.85" # MSRV
+edition = "2021"
+description = "Criterion.rs compatibility layer for CodSpeed"
+authors = ["Arthur Pastel <arthur@codspeed.io>"]
+documentation = "https://codspeed.io/docs/reference/codspeed-rust/criterion"
+readme = "README.md"
+repository = "https://github.com/CodSpeedHQ/codspeed-rust"
+homepage = "https://codspeed.io"
+license = "MIT OR Apache-2.0"
+categories = [
+    "development-tools",
+    "development-tools::profiling",
+    "development-tools::testing",
+]
+keywords = ["codspeed", "benchmark", "criterion"]
+[dependencies]
+criterion = { package = "codspeed-criterion-compat-walltime", path = "./criterion_fork", version = "=6.2.0", default-features = false }
+codspeed = { path = "../codspeed", version = "=6.2.0" }
+colored = "3.0.0"
+clap = { version = "4", default-features = false, features = ["std"] }
+regex = { version = "1.5", default-features = false, features = ["std"] }
+
+futures = { version = "0.3", default-features = false, optional = true }
+smol = { version = "2.0", default-features = false, optional = true }
+tokio = { version = "1.39", default-features = false, features = [
+    "rt",
+], optional = true }
+async-std = { version = "1.12", optional = true }
+
+[features]
+default = ["rayon", "plotters", "cargo_bench_support"]
+# Criterion.rs features
+async = ["futures", "criterion/async"]
+async_futures = ["criterion/async_futures", "futures/executor", "async"]
+async_smol = ["criterion/async_smol", "smol", "async"]
+async_tokio = ["criterion/async_tokio", "tokio", "async"]
+async_std = ["criterion/async_std", "async-std", "async"]
+
+html_reports = ["criterion/html_reports"]
+cargo_bench_support = ["criterion/cargo_bench_support"]
+csv_output = ["criterion/csv_output"]
+rayon = ["criterion/rayon"]
+plotters = ["criterion/plotters"]
+
+# Export the `tracing` spans and events of benchmarks over OTLP to `CODSPEED_OTEL_ENDPOINT`
+telemetry = ["codspeed/telemetry"]
+
+# Enable all of the async runtimes for the docs.rs output
+[package.metadata.docs.rs]
+features = ["async_futures", "async_smol", "async_std", "async_tokio"]
+
+[dev-dependencies]
+log = "0.4"
+tracing = "0.1"
+
+[[bench]]
+name = "criterion_example"
+harness = false
+
+[[bench]]
+name = "criterion_integration_main"
+harness = false
+
+[[bench]]
+name = "criterion_integration_fibonaccis"
+harness = false
+
+[[bench]]
+name = "criterion_integration_with_inputs"
+harness = false
+
+[[bench]]
+name = "criterion_integration_measurement_overhead"
+harness = false
+
+[[bench]]
+name = "test_benches"
+harness = false
+
+[[bench]]
+name = "custom_main"
+harness = false
+
+[[bench]]
+name = "telemetry"
+harness = false
+required-features = ["telemetry"]

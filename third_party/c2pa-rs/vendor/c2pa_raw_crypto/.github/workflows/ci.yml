@@ -1,0 +1,815 @@
+name: CI
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - labeled
+  push:
+    branches:
+      - main
+
+jobs:
+  tests:
+    name: Unit tests (${{ matrix.os }}, Rust ${{ matrix.rust_version }}, ${{ matrix.features.name }})
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        rust_version: [stable, 1.96.0]
+        # Every feature-flag combination is exercised on each locally-compiled
+        # platform. OpenSSL builds fine here (vendored), so all four combos run.
+        features:
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+          - name: openssl
+            flags: --no-default-features --features openssl
+          - name: all-features
+            flags: --all-features
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ matrix.rust_version }}
+          components: llvm-tools-preview
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install cargo-llvm-cov
+        if: matrix.rust_version == 'stable'
+        uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Generate code coverage
+        id: generate_coverage
+        if: matrix.rust_version == 'stable'
+        run: cargo llvm-cov --lib ${{ matrix.features.flags }} --lcov --ignore-filename-regex tests --output-path lcov.info
+
+      - name: Filter out tests
+        if: matrix.rust_version == 'stable'
+        uses: scouten/uncover-tests@f3bbdfb953b5989f48d8dfad0a88a83c4d914389 # v1
+        with:
+          input-file: lcov.info
+          output-file: lcov.filtered.info
+
+      # Tokens aren't available for PRs originating from forks,
+      # so we don't attempt to upload code coverage in that case.
+      - name: Upload code coverage results
+        if: |
+          steps.generate_coverage.outcome == 'success' &&
+          (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository
+          )
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_ORG_TOKEN }}
+          fail_ci_if_error: true
+          verbose: true
+          files: ./lcov.filtered.info
+          flags: ${{ matrix.features.name }}
+
+      - name: Run unit tests (MSRV)
+        if: matrix.rust_version != 'stable'
+        run: cargo test --lib ${{ matrix.features.flags }}
+
+  no-serde-build:
+    name: Build without serde
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Check library without serde
+        run: cargo check --lib --no-default-features --features rust_native_crypto
+
+  tests-windows-arm:
+    name: Unit tests (Windows ARM, ${{ matrix.features.name }})
+    # Windows ARM (aarch64-pc-windows-msvc) is a Tier 1A platform in
+    # c2pa-rs, so it is exercised on every commit. Code coverage is not
+    # collected here; the same per-feature coverage is already gathered on
+    # the x86_64 Windows runner in the `tests` job above.
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: windows-11-arm
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # OpenSSL builds fine here (vendored), so all four combos run.
+        features:
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+          - name: openssl
+            flags: --no-default-features --features openssl
+          - name: all-features
+            flags: --all-features
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run unit tests
+        run: cargo test --lib ${{ matrix.features.flags }}
+
+  doc-tests:
+    name: Doc tests
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run doc tests
+        run: cargo test --all-features --doc
+
+  tests-cross:
+    name: Unit tests (cross, ${{ matrix.target }}, Rust ${{ matrix.rust_version }}, ${{ matrix.features.name }})
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-unknown-linux-gnu]
+        rust_version: [stable, 1.96.0]
+        # OpenSSL builds (vendored) under cross, so all four combos run.
+        features:
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+          - name: openssl
+            flags: --no-default-features --features openssl
+          - name: all-features
+            flags: --all-features
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ matrix.rust_version }}
+          targets: ${{ matrix.target }}
+
+      - name: Install cross-compilation toolset
+        run: cargo install cross
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # Note that we do not run code coverage because
+      # it isn't readily accessible from cross-compilation
+      # environment. (A PR to fix this would be welcomed!)
+
+      - name: Run unit tests (cross build)
+        run: cross test --lib ${{ matrix.features.flags }} --target ${{ matrix.target }}
+
+  tests-android:
+    name: Build (Android, ${{ matrix.target }}, ${{ matrix.features.name }})
+    # The Android targets are Tier 2 platforms in c2pa-rs, which means
+    # build verification only (a release is blocked if the build fails).
+    # We therefore build, but do not run, the library for each target.
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-linux-android
+          - armv7-linux-androideabi
+          - i686-linux-android
+          - x86_64-linux-android
+        # The support tiers specify rust_native_crypto for Android, and
+        # OpenSSL cross-compilation to Android is not exercised here, so the
+        # OpenSSL-enabled combos are excluded.
+        features:
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Install cross-compilation toolset
+        run: cargo install cross
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # Tier 2 requires build verification only, so we build (but do not run)
+      # the library for each Android target.
+
+      - name: Build library (cross build, build only)
+        run: cross build --lib ${{ matrix.features.flags }} --target ${{ matrix.target }}
+
+  tests-ios:
+    name: Unit tests (iOS simulator, ${{ matrix.features.name }})
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: macos-14
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # OpenSSL builds (vendored) for the iOS simulator, so all four combos run.
+        features:
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+          - name: openssl
+            flags: --no-default-features --features openssl
+          - name: all-features
+            flags: --all-features
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.96.0
+          targets: aarch64-apple-ios-sim
+
+      - name: Install cargo-dinghy
+        run: |
+          VERSION=0.8.1
+          URL="https://github.com/sonos/dinghy/releases/download/${VERSION}/cargo-dinghy-macos-${VERSION}.tgz"
+          wget -O - "$URL" | tar -xz --strip-components=1 -C ~/.cargo/bin
+
+      - name: Check cargo-dinghy version.
+        run: cargo dinghy --version
+
+      - name: Setup iOS Simulator
+        # Use the first installed iOS runtime and the first (i.e. oldest) supported iPhone device.
+        run: |
+          RUNTIME=$(xcrun simctl list runtimes --json | jq '.runtimes | map(select(.name | contains("iOS"))) | .[0]')
+          RUNTIME_ID=$(echo "$RUNTIME" | jq -r '.identifier')
+          echo "Using runtime:" "$RUNTIME_ID"
+          DEVICE_ID=$(echo "$RUNTIME" | jq -r '.supportedDeviceTypes | map(select(.productFamily == "iPhone")) | .[0].identifier')
+          echo "Using device:" "$DEVICE_ID"
+          SIM_ID=$(xcrun simctl create Test-iPhone "$DEVICE_ID" "$RUNTIME_ID")
+          echo "Created simulator:" "$SIM_ID"
+          xcrun simctl boot "$SIM_ID"
+          echo "device=$SIM_ID" >> "$GITHUB_ENV"
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run unit tests (cross build)
+        run: cargo dinghy -p auto-ios-aarch64-sim -d ${{ env.device }} test --all-targets ${{ matrix.features.flags }}
+
+  tests-ios-build:
+    name: Build (iOS device, ${{ matrix.target }}, ${{ matrix.features.name }})
+    # The iOS device targets (aarch64-apple-ios, x86_64-apple-ios) are Tier 2
+    # platforms in c2pa-rs. There are no hosted iPhones in CI, so we only
+    # verify that they build; execution is covered by the iOS simulator job
+    # above.
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: macos-14
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-ios, x86_64-apple-ios]
+        # OpenSSL builds (vendored) for iOS, so all four combos run.
+        features:
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+          - name: openssl
+            flags: --no-default-features --features openssl
+          - name: all-features
+            flags: --all-features
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.96.0
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build library (build only)
+        run: cargo build --lib ${{ matrix.features.flags }} --target ${{ matrix.target }}
+
+  tests-wasm:
+    name: Unit tests (Wasm, ${{ matrix.features.name }})
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test') ||
+      contains(github.event.pull_request.labels.*.name, 'check-release')
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # OpenSSL-enabled combinations are checked in reject-wasm-openssl.
+        features:
+          - name: default
+            flags: ""
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Set up Chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2
+        with:
+          chrome-version: 142
+          install-chromedriver: true
+
+      - name: Add Wasm web target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@38bcfa5508eb1ee9a7f3b51b539d09b2cd19bac8 # main
+
+      - name: Install wasm-bindgen-cli
+        # Install the `wasm-bindgen-cli` version that matches the `wasm-bindgen`
+        # crate resolved for this build. We don't commit a `Cargo.lock`, so the
+        # crate floats to the latest compatible version; pinning the CLI would
+        # eventually drift out of sync and fail with a schema-version mismatch.
+        run: |
+          version=$(cargo metadata --format-version 1 \
+            --filter-platform wasm32-unknown-unknown \
+            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+          echo "Installing wasm-bindgen-cli $version"
+          cargo binstall -y wasm-bindgen-cli --version "$version"
+
+      - name: Run Wasm tests
+        run: cargo test -p c2pa_raw_crypto ${{ matrix.features.flags }} --target wasm32-unknown-unknown
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+          WASM_BINDGEN_TEST_TIMEOUT: 60
+
+  tests-wasi:
+    name: Unit tests (WASI, ${{ matrix.features.name }})
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test') ||
+      contains(github.event.pull_request.labels.*.name, 'check-release')
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # OpenSSL-enabled combinations are checked in reject-wasm-openssl.
+        features:
+          - name: default
+            flags: ""
+          - name: no-features
+            flags: --no-default-features
+          - name: rust-native
+            flags: --no-default-features --features rust_native_crypto
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+        # Nightly required for testing until this issue is resolved:
+        # wasip2 target should not conditionally feature gate stdlib APIs rust-lang/rust#130323 https://github.com/rust-lang/rust/issues/130323
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-12
+
+      - name: Install wasmtime
+        run: |
+          curl https://wasmtime.dev/install.sh -sSf | bash
+          echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
+
+      - name: Install clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Add wasm32-wasip2 target
+        run: rustup target add --toolchain nightly-2026-07-12 wasm32-wasip2
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run WASI tests
+        env:
+          CARGO_TARGET_WASM32_WASIP2_RUNNER: "wasmtime -S cli -S http --dir . --env GITHUB_ACTIONS=${GITHUB_ACTIONS}"
+          CC: clang
+          RUST_MIN_STACK: 16777216
+        run: |
+          cargo +nightly-2026-07-12 test --target wasm32-wasip2 -p c2pa_raw_crypto ${{ matrix.features.flags }} -- --no-capture
+
+  reject-wasm-openssl:
+    name: Reject OpenSSL (${{ matrix.target }}, ${{ matrix.features.name }})
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test') ||
+      contains(github.event.pull_request.labels.*.name, 'check-release')
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [wasm32-unknown-unknown, wasm32-wasip2]
+        features:
+          - name: openssl-only
+            flags: --no-default-features --features openssl
+          - name: default-with-openssl
+            flags: --features openssl
+          - name: all-features
+            flags: --all-features
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Assert the intentional unsupported-feature diagnostic
+        run: |
+          diagnostics="$RUNNER_TEMP/wasm-openssl-diagnostics.json"
+          if cargo check --lib --target ${{ matrix.target }} ${{ matrix.features.flags }} \
+            --message-format=json > "$diagnostics"; then
+            echo "::error::OpenSSL must not compile on wasm32"
+            exit 1
+          fi
+          jq -s -e '
+            [.[] | select(.reason == "compiler-message") | .message | select(.level == "error")]
+            | length == 1 and (.[0].message == "the `openssl` feature is unsupported on wasm32 targets (including browser Wasm and WASI); disable `openssl` and use `rust_native_crypto` (enabled by default) instead")
+          ' "$diagnostics"
+
+  test-direct-minimal-versions:
+    name: Unit tests with minimum versions of direct dependencies
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-12
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run tests
+        run: |
+          cargo +nightly-2026-07-12 test -Z direct-minimal-versions --all-targets --all-features
+
+  publish-preflight:
+    name: Preflight crate publish
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Dry-run of crate publish
+        run: cargo publish -p c2pa_raw_crypto --dry-run
+
+  clippy_check:
+    name: Clippy
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run Clippy
+        run: |
+          cargo clippy --all-features --all-targets -- -Dwarnings
+
+  cargo_fmt:
+    name: Enforce Rust code format
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install nightly toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-01-16
+          components: rustfmt
+
+      - name: Check format
+        run: cargo +nightly-2026-01-16 fmt --all -- --check
+
+  taplo_fmt:
+    name: Enforce TOML format
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Taplo CLI
+        run: cargo install taplo-cli --locked
+
+      - name: Check TOML format
+        run: taplo fmt --check
+
+  docs_rs:
+    name: Preflight docs.rs build
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        # Match the nightly toolchain used by docs.rs.
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install cargo-docs-rs
+        uses: dtolnay/install@982daea0f5d846abc3c83e01a6a1d73c040047c1 # cargo-docs-rs
+
+      - name: Preflight docs.rs
+        env:
+          RUSTDOCFLAGS: -Dwarnings
+        run: cargo docs-rs -p c2pa_raw_crypto
+
+  internal_docs:
+    name: Verify internal crate documentation
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install nightly Rust toolchain
+        # Keep internal docs on the same nightly toolchain as the docs.rs preflight.
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly
+
+      - name: Preflight cargo doc
+        env:
+          RUSTDOCFLAGS: -Dwarnings
+        run: cargo +nightly doc --no-deps --document-private-items
+
+  cargo-deny:
+    name: License / vulnerability audit
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
+
+    # Prevent sudden announcement of a new advisory from failing CI:
+    continue-on-error: ${{ matrix.checks == 'advisories' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Audit crate dependencies
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check ${{ matrix.checks }}
+
+  unused_deps:
+    name: Check for unused dependencies
+
+    if: |
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'safe to test')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-12
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@38bcfa5508eb1ee9a7f3b51b539d09b2cd19bac8 # main
+
+      - name: Install cargo-udeps
+        run: cargo binstall --no-confirm cargo-udeps
+
+      - name: Run cargo-udeps
+        run: cargo udeps --all-targets --all-features
+
+  actionlint:
+    name: Lint GitHub Actions workflows
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Check workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

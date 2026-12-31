@@ -1,0 +1,211 @@
+[package]
+name = "zip"
+version = "9.9.0"
+authors = [
+    "Mathijs van de Nes <git@mathijs.vd-nes.nl>",
+    "Marli Frost <marli@frost.red>",
+    "Ryan Levick <ryan.levick@gmail.com>",
+    "Chris Hennick <hennickc@amazon.com>",
+]
+license = "MIT"
+repository = "https://github.com/zip-rs/zip2"
+keywords = ["zip", "archive", "compression"]
+# Any change to rust-version must be reflected also in `README.md` and `.github/workflows/ci-impl.yaml`.
+# The MSRV policy is documented in `README.md`.
+rust-version = "1.89"
+categories = ["compression", "filesystem", "parser-implementations"]
+description = "Library to support the reading and writing of zip files."
+edition = "2024"
+exclude = ["tests/**", "examples/**", ".github/**", "fuzz/**", ".amazonq/**", "benches/**", ".typos.toml"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+arbitrary = { version = "1.4", features = ["derive"], optional = true }
+aes = { version = "0.9", optional = true, features = ["zeroize"] }
+bzip2 = { version = "0.6", default-features = false, optional = true }
+chrono = { version = "^0.4.27", optional = true, default-features = false, features = ["std"] }
+constant_time_eq = "^0.6.1"
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, optional = true }
+hmac = { version = "0.13", optional = true, features = ["zeroize"] }
+indexmap = "2"
+jiff = { version = "1.0", default-features = false, optional = true }
+jiff-02 = { package = "jiff", version = "^0.2.4", optional = true }
+memchr = "2.7"
+nt-time = { version = "0.13", default-features = false, optional = true }
+ppmd-rust = { version = "1.5", optional = true }
+pbkdf2 = { version = "0.13", optional = true }
+sha1 = { version = "0.11", optional = true }
+zeroize = { version = "1.9", features = ["derive"] }
+zstd = { version = "^0.14.4", optional = true, default-features = false }
+zopfli = { version = "^0.8.3", optional = true }
+deflate64 = { version = "^0.1.10", optional = true }
+lzma-rust2 = { version = "^0.25.0", optional = true, default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+bitstream-io = { version = "4.9", optional = true }
+# Only the path parsing is used, which doesn't need std.
+typed-path = { version = "0.13", default-features = false }
+rayon = { version = "1.11", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = ">=0.60.0, <0.62.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+nix = { version = ">=0.30.0, <0.33.0", default-features = false, features = ["fs"] }
+
+# native:
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom = { version = "0.4", default-features = false }
+time = { version = "^0.3.47", default-features = false, optional = true, features = ["std"] }
+
+# wasm32
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", default-features = false, features = ["wasm_js"] }
+time = { version = "^0.3.47", default-features = false, optional = true, features = [
+    "std",
+    "wasm-bindgen"
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["html_reports"] }
+wasm-bindgen-test = "^0.3.56"
+getrandom = { version = "0.4", default-features = false, features = ["wasm_js"]}
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
+rand = "0.10.3"
+
+[target.'cfg(not(miri))'.dev-dependencies]
+tempfile = "3.15"
+count_instructions = "0.2.1"
+
+[dev-dependencies]
+walkdir = "2.5"
+time = { version = "^0.3.47", features = ["formatting", "macros"] }
+clap = { version = "^4.4.18", features = ["derive"] }
+rayon = "1.11"
+
+[features]
+rayon = ["dep:rayon"]
+_arbitrary = ["dep:arbitrary"]
+aes-crypto = ["dep:aes", "getrandom/std", "dep:hmac", "dep:pbkdf2", "dep:sha1"]
+chrono = ["dep:chrono"]
+_deflate-any = []
+deflate = ["deflate-zopfli", "deflate-flate2-zlib-rs"]
+# Pull in flate2, but don't choose a backend; useful if you want to choose your own flate2 backend
+deflate-flate2 = ["_deflate-any", "dep:flate2"]
+# Pull in flate2 and the fast zlib-rs backend; this is what most users will want
+deflate-flate2-zlib-rs = ["deflate-flate2", "flate2/zlib-rs"]
+# Pull in zopfli (write-only DEFLATE, slower than flate2 with better compression ratios)
+deflate-zopfli = ["dep:zopfli", "_deflate-any"]
+jiff-02 = ["dep:jiff-02"]
+jiff-1 = ["dep:jiff"]
+nt-time = ["dep:nt-time"]
+lzma = ["dep:lzma-rust2"]
+ppmd = ["dep:ppmd-rust"]
+# This feature allows writing custom extra-data field IDs in file headers.
+unreserved = []
+xz = ["dep:lzma-rust2"]
+_bzip2_any = []
+bzip2 = ["dep:bzip2", "bzip2/default", "_bzip2_any"]
+legacy-zip = ["bitstream-io"]
+time = ["dep:time"]
+default = [
+    "aes-crypto",
+    "bzip2",
+    "deflate64",
+    "deflate",
+    "lzma",
+    "ppmd",
+    "time",
+    "zstd",
+    "xz",
+]
+zstd = ["dep:zstd"]
+zstd-rs = ["zstd", "zstd/rust-backend"]
+_miri_compatible_features = [
+    # Not "aes-crypto" (too slow),
+    "bzip2",
+    "chrono",
+    "deflate-flate2",
+    "flate2/rust_backend",
+    "deflate-zopfli",
+    "jiff-02",
+    "jiff-1",
+    "legacy-zip",
+    "lzma",
+    "nt-time",
+    "ppmd",
+    "unreserved",
+    "xz",
+    "time",
+    "zstd-rs"
+]
+_bsd_compatible_features = [
+    "aes-crypto",
+    "bzip2",
+    "chrono",
+    "deflate-flate2",
+    "flate2/rust_backend",
+    "deflate-zopfli",
+    "jiff-02",
+    "jiff-1",
+    "legacy-zip",
+    "lzma",
+    "nt-time",
+    "ppmd",
+    "unreserved",
+    "xz",
+    "time",
+    "zstd",
+    # not "zstd-rs" because it doesn't build for BSD
+]
+
+
+# The following features are not supported on wasm
+bzip2-rs = ["dep:bzip2", "bzip2/bzip2-sys", "_bzip2_any"]
+# Pull in flate2 and the zlib backend; only use this if you need a dynamically linked system zlib
+deflate-flate2-zlib = ["deflate-flate2", "flate2/zlib"]
+# Pull in flate2 and the zlib-ng backend; a modern fork of zlib
+deflate-flate2-zlib-ng = ["deflate-flate2", "flate2/zlib-ng"]
+# Pull in flate2 and the zlib-ng backend with a zlib-compatible API
+deflate-flate2-zlib-ng-compat = ["deflate-flate2", "flate2/zlib-ng-compat"]
+
+
+# Deprecated: Formerly-optional dependencies retained as dummy features for backwards compatibility.
+constant_time_eq = []
+getrandom = []
+zeroize = []
+
+[[bench]]
+name = "deflate_alloc"
+harness = false
+required-features = ["_deflate-any"]
+
+[[bench]]
+name = "file_io"
+harness = false
+
+[[bench]]
+name = "memory"
+harness = false
+
+[[bench]]
+name = "zip_file_list"
+harness = false
+
+[[bench]]
+name = "aes"
+harness = false
+required-features = ["aes-crypto"]
+
+[[bench]]
+name = "extract"
+harness = false
+required-features = ["rayon"]
+
