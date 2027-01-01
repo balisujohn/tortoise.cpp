@@ -133,36 +133,97 @@ def _index_page(feedback_url):
     return _page(body, feedback_url)
 
 
-def _result_page(status, mark, error, feedback_url):
+def _c2pa_rows(c2pa):
+    if not c2pa or not c2pa.get("present"):
+        return ""
+    rows = []
+    info = c2pa.get("claim_generator_info") or {}
+    if info.get("name"):
+        rows.append(("C2PA generator", info["name"]))
+    if info.get("version"):
+        rows.append(("C2PA generator version", info["version"]))
+    for action in c2pa.get("actions", []):
+        rows.append(("C2PA action", action["action"]))
+    for key, label in FIELDS:
+        if key in c2pa.get("provenance", {}):
+            rows.append(("C2PA " + label, c2pa["provenance"][key]))
+    if c2pa.get("hash_status") == "ok":
+        rows.append(("C2PA data hash", "matches the signed audio"))
+    elif c2pa.get("hash_status") == "mismatch":
+        rows.append(("C2PA data hash",
+                     "MISMATCH -- audio differs from signed audio"))
+    return "".join(
+        "<tr><th>%s</th><td>%s</td></tr>" % (html.escape(k), html.escape(str(v)))
+        for k, v in rows
+    )
+
+
+def _result_page(result, feedback_url):
+    status = result["status"]
     if status == "found":
         rows = "".join(
             "<tr><th>%s</th><td>%s</td></tr>"
-            % (html.escape(label), html.escape(str(mark[key])))
+            % (html.escape(label), html.escape(str(result["mark"][key])))
             for key, label in FIELDS
-            if key in mark
+            if result["mark"] and key in result["mark"]
         )
         body = (
             "<h1>Provenance mark found</h1>"
             "<p>This mark is self-reported metadata embedded in the file; "
             "its presence does not prove who created the audio.</p>"
-            "<table>%s</table>" % rows
+            "<table>%s%s</table>"
+            % (rows, _c2pa_rows(result["c2pa"]))
+        )
+    elif status == "invalid":
+        body = (
+            "<h1>C2PA data hash mismatch</h1>"
+            "<p>The audio differs from what was signed. This file should "
+            "not be trusted as unedited.</p><table>%s</table>"
+            % _c2pa_rows(result["c2pa"])
         )
     elif status == "no_mark":
         body = "<h1>No mark found</h1><p>%s</p>" % html.escape(NO_MARK_MESSAGE)
     else:
         body = (
             "<h1>Could not verify</h1><p>%s</p>"
-            % html.escape(error or "The input was not a readable WAV file.")
+            % html.escape(result["error"] or "The input was not a readable WAV file.")
         )
+    for warning in result.get("warnings", []):
+        body += "<p><strong>Warning:</strong> %s</p>" % html.escape(warning)
     return _page(body, feedback_url)
 
 
-def _json_result(status, mark, error):
-    if status == "found":
-        return {"found": True, "mark": mark}
-    if status == "no_mark":
+def _json_result(result):
+    if result["status"] == "found":
+        return {
+            "found": True,
+            "mark": result["mark"],
+            "c2pa": {
+                "present": bool((result["c2pa"] or {}).get("present")),
+                "hash_status": (result["c2pa"] or {}).get("hash_status"),
+                "claim_generator_info": (result["c2pa"] or {}).get(
+                    "claim_generator_info"),
+                "actions": (result["c2pa"] or {}).get("actions", []),
+                "provenance": (result["c2pa"] or {}).get("provenance", {}),
+            },
+            "warnings": result.get("warnings", []),
+        }
+    if result["status"] == "invalid":
+        return {
+            "found": False,
+            "invalid": True,
+            "mark": result["mark"],
+            "c2pa": {
+                "present": True,
+                "hash_status": "mismatch",
+                "provenance": (result["c2pa"] or {}).get("provenance", {}),
+            },
+            "error": result["error"],
+            "warnings": result.get("warnings", []),
+        }
+    if result["status"] == "no_mark":
         return {"found": False, "message": NO_MARK_MESSAGE}
-    return {"found": False, "error": error or "unreadable input"}
+    return {"found": False, "error": result["error"] or "unreadable input"}
 
 
 def make_handler(max_bytes, feedback_url, verbose=False):
@@ -220,13 +281,13 @@ def make_handler(max_bytes, feedback_url, verbose=False):
             return self.rfile.read(length), None, None
 
         def _inspect_and_answer(self, data, as_json):
-            status, mark, error, _fmt = inspect_bytes(data)
+            result = inspect_bytes(data)
+            bad = result["status"] in ("error", "invalid")
             if as_json:
-                self._send_json(400 if status == "error" else 200,
-                                _json_result(status, mark, error))
+                self._send_json(400 if bad else 200, _json_result(result))
             else:
-                self._send_html(400 if status == "error" else 200,
-                                _result_page(status, mark, error, feedback_url))
+                self._send_html(400 if bad else 200,
+                                _result_page(result, feedback_url))
 
         # -- routes -------------------------------------------------------
         def do_GET(self):
@@ -265,19 +326,28 @@ def make_handler(max_bytes, feedback_url, verbose=False):
                 if body is None:
                     if err_status != 413:
                         self._send_html(400, _result_page(
-                            "error", None, err_msg, feedback_url))
+                            {"status": "error", "mark": None,
+                             "mark_format": None, "c2pa": None,
+                             "error": err_msg, "warnings": []},
+                            feedback_url))
                     return
                 content_type = self.headers.get("Content-Type", "")
                 if not content_type.startswith("multipart/form-data"):
                     self._send_html(400, _result_page(
-                        "error", None, "expected multipart/form-data upload",
+                        {"status": "error", "mark": None,
+                         "mark_format": None, "c2pa": None,
+                         "error": "expected multipart/form-data upload",
+                         "warnings": []},
                         feedback_url))
                     return
                 try:
                     fields = parse_multipart(body, content_type)
                 except ValueError as exc:
                     self._send_html(400, _result_page(
-                        "error", None, "malformed upload: %s" % exc, feedback_url))
+                        {"status": "error", "mark": None,
+                         "mark_format": None, "c2pa": None,
+                         "error": "malformed upload: %s" % exc,
+                         "warnings": []}, feedback_url))
                     return
                 file_field = fields.get("file")
                 if file_field and file_field[1]:
@@ -290,13 +360,18 @@ def make_handler(max_bytes, feedback_url, verbose=False):
                         data = fetch_url_capped(url, max_bytes)
                     except (OSError, urllib.error.URLError, ValueError) as exc:
                         self._send_html(400, _result_page(
-                            "error", None, "could not fetch URL: %s" % exc,
-                            feedback_url))
+                            {"status": "error", "mark": None,
+                             "mark_format": None, "c2pa": None,
+                             "error": "could not fetch URL: %s" % exc,
+                             "warnings": []}, feedback_url))
                         return
                     self._inspect_and_answer(data, as_json=False)
                     return
                 self._send_html(400, _result_page(
-                    "error", None, "Choose a WAV file or enter a URL.", feedback_url))
+                    {"status": "error", "mark": None,
+                     "mark_format": None, "c2pa": None,
+                     "error": "Choose a WAV file or enter a URL.",
+                     "warnings": []}, feedback_url))
                 return
             self._send_json(404, {"error": "not found"})
 

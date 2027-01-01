@@ -118,6 +118,23 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(result["mark"]["provider"], "John Balis (balisujohn)")
         self.assertNotIn("someone@example.com", out)  # allowlist only
 
+    def test_api_c2pa_only_and_tampered(self):
+        from test_verify import make_c2pa_wav
+        status, out = self.request("/api/verify", data=make_c2pa_wav(None),
+                                   headers={"Content-Type": "audio/wav"})
+        self.assertEqual(status, 200)
+        result = json.loads(out)
+        self.assertTrue(result["found"])
+        self.assertTrue(result["c2pa"]["present"])
+        self.assertEqual(result["c2pa"]["hash_status"], "ok")
+
+        data = bytearray(make_c2pa_wav(MARK))
+        data[data.index(b"data") + 12] ^= 0xFF
+        status, out = self.request("/api/verify", data=bytes(data),
+                                   headers={"Content-Type": "audio/wav"})
+        self.assertEqual(status, 400)
+        self.assertTrue(json.loads(out)["invalid"])
+
     def test_api_raw_unmarked_and_bad(self):
         status, out = self.request("/api/verify", data=make_wav())
         self.assertEqual(status, 200)
