@@ -4740,7 +4740,22 @@ bool writeWav(const char *filename, const std::vector<float> &data,
   }
   outFile.write(reinterpret_cast<const char *>(wav.data()),
                 static_cast<std::streamsize>(wav.size()));
+  // A failed write (e.g. a full disk) sets failbit; without checking
+  // it this function would still report success and exit 0. Flush and
+  // close explicitly and check both, and remove any partial file.
+  outFile.flush();
+  if (!outFile) {
+    std::cerr << "Error writing output file." << std::endl;
+    outFile.close();
+    std::remove(filename);
+    return false;
+  }
   outFile.close();
+  if (!outFile) {
+    std::cerr << "Error closing output file." << std::endl;
+    std::remove(filename);
+    return false;
+  }
 
   std::cout << "WAV file saved successfully. :^)" << std::endl;
   return true;
@@ -6463,6 +6478,20 @@ int main(int argc, char **argv) {
       return 1;
     }
   }
+
+#if !defined(_WIN32)
+  // Fail fast: signing needs the `openssl` command for key generation,
+  // and only at the very end of generation. Checking here means a
+  // missing openssl aborts before model loading and generation, not
+  // after them. (--help/--version already returned above.)
+  {
+    std::string opensslError;
+    if (!c2pa_openssl_available(opensslError)) {
+      std::cerr << "Error: " << opensslError << std::endl;
+      return 1;
+    }
+  }
+#endif
 
   gpt_vocab vocab;
   gpt_vocab_init("../models/tokenizer.json", vocab);

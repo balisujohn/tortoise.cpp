@@ -11,7 +11,8 @@ git clone --recursive https://github.com/balisujohn/tortoise.cpp.git
 For now, CUDA and CPU only. Building requires a Rust toolchain
 (`cargo`) and `cmake`: every output is signed with C2PA, built from
 the vendored `third_party/c2pa-rs` source. At runtime, the `openssl`
-command is also needed once to create a local signing key. To compile:
+command is also needed on every run: a throwaway signing key is
+generated for each output file (and discarded afterwards). To compile:
 
 ## Compile for CPU (works on Linux x86 and Mac ARM)
 ````

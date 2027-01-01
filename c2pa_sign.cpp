@@ -13,12 +13,15 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <string>
+#include <vector>
 
 #if defined(_WIN32)
 #include <direct.h>
 #else
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -62,40 +65,13 @@ bool file_exists(const std::string &path) {
   return in.good();
 }
 
-bool ensure_dir(const std::string &path) {
-  if (path.empty()) return false;
-  std::string current;
-#if defined(_WIN32)
-  const char sep = '\\';
-  if (path.size() >= 2 && path[1] == ':') current = path.substr(0, 2);
-  for (size_t i = (current.empty() ? 0 : 2); i < path.size(); ++i) {
-    if (path[i] == sep || path[i] == '/') {
-      if (!current.empty()) _mkdir(current.c_str());
-      current = path.substr(0, i);
-    } else {
-      current += path[i];
-    }
-  }
-  _mkdir(path.c_str());
-#else
-  const char sep = '/';
-  for (size_t i = 1; i < path.size(); ++i) {
-    if (path[i] == sep) {
-      current = path.substr(0, i);
-      if (!current.empty()) ::mkdir(current.c_str(), 0755);
-    }
-  }
-  ::mkdir(path.c_str(), 0755);
-#endif
-  return file_exists(path) || true; // mkdir failures surface later
-}
-
 void set_private_mode(const std::string &path) {
 #if !defined(_WIN32)
   ::chmod(path.c_str(), 0600);
 #endif
 }
 
+#if !defined(_WIN32)
 std::string shell_quote(const std::string &value) {
   std::string out = "'";
   for (char c : value) {
@@ -115,71 +91,59 @@ bool run_command(const std::string &command, std::string &error) {
   return true;
 }
 
-std::string c2pa_key_dir() {
-  const char *override_dir = std::getenv("TORTOISE_C2PA_HOME");
-  if (override_dir && *override_dir) return std::string(override_dir);
-#if defined(_WIN32)
-  const char *profile = std::getenv("USERPROFILE");
-  if (profile && *profile)
-    return std::string(profile) + "\\AppData\\Roaming\\tortoise\\c2pa";
-#else
-  const char *home = std::getenv("HOME");
-  if (home && *home)
-    return std::string(home) + "/.config/tortoise/c2pa";
-#endif
-  return "";
-}
+// Paths for one file's throwaway signing keys. The destructor removes
+// every generated file and the temp directory itself, on every exit
+// path, so no private key ever persists and concurrent runs (each in
+// its own mkdtemp directory) cannot collide.
+struct EphemeralKeys {
+  std::string dir;
+  std::string root_pem;
+  std::string root_key;
+  std::string leaf_pem;
+  std::string leaf_key;
 
-bool ensure_root(const std::string &dir, std::string &error) {
-  std::string root_pem = dir + "/root.pem";
-  std::string root_key = dir + "/root.key";
-  if (file_exists(root_pem) && file_exists(root_key)) return true;
-#if defined(_WIN32)
-  error = "no C2PA signing keys in " + dir +
-          " and key generation is not supported on this platform; "
-          "provide root.pem and root.key in TORTOISE_C2PA_HOME";
-  return false;
-#else
-  if (!ensure_dir(dir)) {
-    error = "could not create C2PA key directory " + dir;
+  ~EphemeralKeys() {
+    const std::string paths[] = {root_pem, root_key, leaf_pem, leaf_key,
+                                 dir + "/leaf.csr", dir + "/leaf.ext.cnf",
+                                 dir + "/root.srl"};
+    for (const std::string &p : paths) {
+      if (!p.empty()) std::remove(p.c_str());
+    }
+    if (!dir.empty()) ::rmdir(dir.c_str());
+  }
+};
+
+// Create a fresh, uniquely-named temp directory (mkdtemp, mode 0700).
+bool make_temp_dir(std::string &dir, std::string &error) {
+  std::string base;
+  const char *tmpdir = std::getenv("TMPDIR");
+  if (tmpdir && *tmpdir) base = tmpdir;
+  else base = "/tmp";
+  std::string pattern = base + "/tortoise-c2pa-XXXXXX";
+  std::vector<char> buf(pattern.begin(), pattern.end());
+  buf.push_back('\0');
+  char *made = ::mkdtemp(buf.data());
+  if (!made) {
+    error = "could not create a temporary directory under " + base;
     return false;
   }
-  if (!run_command("openssl ecparam -name prime256v1 -genkey -noout -out " +
-                       shell_quote(root_key),
-                   error))
-    return false;
-  if (!run_command("openssl req -x509 -new -key " + shell_quote(root_key) +
-                       " -days 3650 -sha256 "
-                       "-subj \"/CN=tortoise local root/O=tortoise.cpp/C=US\" "
-                       "-addext \"basicConstraints=critical,CA:TRUE,pathlen:0\" "
-                       "-addext \"keyUsage=critical,keyCertSign,cRLSign\" "
-                       "-out " + shell_quote(root_pem),
-                   error))
-    return false;
-  set_private_mode(root_key);
+  dir = made;
   return true;
-#endif
 }
 
-// Issue a fresh leaf certificate from the local root for this run.
-// The leaf key is written to disk (0600) and discarded by the next
-// run; only the root key persists. Returns the leaf paths.
-bool issue_leaf(const std::string &dir, std::string &leaf_pem,
-                std::string &leaf_key, std::string &error) {
-  leaf_pem = dir + "/leaf.pem";
-  leaf_key = dir + "/leaf.key";
-#if defined(_WIN32)
-  // Key generation via the openssl CLI is not supported on this
-  // platform, but a pre-provisioned leaf is usable as-is.
-  if (file_exists(leaf_pem) && file_exists(leaf_key)) return true;
-  error = "C2PA key generation is not supported on this platform; "
-          "provide leaf.pem and leaf.key in TORTOISE_C2PA_HOME";
-  return false;
-#else
-  std::string root_pem = dir + "/root.pem";
-  std::string root_key = dir + "/root.key";
-  std::string csr = dir + "/leaf.csr";
-  std::string ext = dir + "/leaf.ext.cnf";
+// Generate a throwaway root CA and a fresh leaf certificate from it,
+// all inside `keys.dir`. The root is discarded with the directory, so
+// no two outputs share a root identity (and its subjectKeyIdentifier)
+// and there is no persistent key state to race over. Certificate
+// validity periods are unchanged from the previous persistent-root
+// scheme, so validation behaviour is the same.
+bool generate_ephemeral_keys(EphemeralKeys &keys, std::string &error) {
+  keys.root_pem = keys.dir + "/root.pem";
+  keys.root_key = keys.dir + "/root.key";
+  keys.leaf_pem = keys.dir + "/leaf.pem";
+  keys.leaf_key = keys.dir + "/leaf.key";
+  std::string csr = keys.dir + "/leaf.csr";
+  std::string ext = keys.dir + "/leaf.ext.cnf";
   {
     std::ofstream out(ext);
     if (!out) {
@@ -193,29 +157,56 @@ bool issue_leaf(const std::string &dir, std::string &leaf_pem,
         << "authorityKeyIdentifier=keyid,issuer\n";
   }
   if (!run_command("openssl ecparam -name prime256v1 -genkey -noout -out " +
-                       shell_quote(leaf_key),
+                       shell_quote(keys.root_key),
                    error))
     return false;
-  if (!run_command("openssl req -new -key " + shell_quote(leaf_key) +
+  if (!run_command("openssl req -x509 -new -key " +
+                       shell_quote(keys.root_key) +
+                       " -days 3650 -sha256 "
+                       "-subj \"/CN=tortoise local root/O=tortoise.cpp/C=US\" "
+                       "-addext \"basicConstraints=critical,CA:TRUE,pathlen:0\" "
+                       "-addext \"keyUsage=critical,keyCertSign,cRLSign\" "
+                       "-out " + shell_quote(keys.root_pem),
+                   error))
+    return false;
+  set_private_mode(keys.root_key);
+  if (!run_command("openssl ecparam -name prime256v1 -genkey -noout -out " +
+                       shell_quote(keys.leaf_key),
+                   error))
+    return false;
+  if (!run_command("openssl req -new -key " + shell_quote(keys.leaf_key) +
                        " -out " + shell_quote(csr) +
                        " -subj \"/CN=tortoise.cpp/O=tortoise.cpp/C=US\"",
                    error))
     return false;
   if (!run_command("openssl x509 -req -in " + shell_quote(csr) +
-                       " -CA " + shell_quote(root_pem) +
-                       " -CAkey " + shell_quote(root_key) +
+                       " -CA " + shell_quote(keys.root_pem) +
+                       " -CAkey " + shell_quote(keys.root_key) +
                        " -CAcreateserial -days 365 -sha256 -out " +
-                       shell_quote(leaf_pem) + " -extfile " +
+                       shell_quote(keys.leaf_pem) + " -extfile " +
                        shell_quote(ext),
                    error))
     return false;
-  set_private_mode(leaf_key);
-  std::remove(csr.c_str());
-  std::remove(ext.c_str());
-  std::remove((dir + "/root.srl").c_str());
+  set_private_mode(keys.leaf_key);
   return true;
-#endif
 }
+#endif // !defined(_WIN32)
+
+#if defined(_WIN32)
+// Key generation via the openssl CLI is not supported on this
+// platform, so a pre-provisioned leaf is used as-is. This keeps the
+// previous Windows behaviour; the throwaway-root / per-file-temp-dir
+// isolation above does not apply here.
+std::string provisioned_key_dir(std::string &error) {
+  const char *override_dir = std::getenv("TORTOISE_C2PA_HOME");
+  if (override_dir && *override_dir) return std::string(override_dir);
+  const char *profile = std::getenv("USERPROFILE");
+  if (profile && *profile)
+    return std::string(profile) + "\\AppData\\Roaming\\tortoise\\c2pa";
+  error = "no home directory found for C2PA keys; set TORTOISE_C2PA_HOME";
+  return "";
+}
+#endif
 
 std::string c2pa_manifest_json(const ProvenanceInfo &info) {
   std::ostringstream out;
@@ -306,24 +297,55 @@ intptr_t mem_flush(StreamContext *ctx) {
   return 0;
 }
 
+
 } // namespace
+
+bool c2pa_openssl_available(std::string &error) {
+#if defined(_WIN32)
+  (void)error;
+  return false;
+#else
+  int rc = std::system("openssl version >/dev/null 2>&1");
+  if (rc != 0) {
+    error = "the `openssl` command was not found on PATH (or failed to "
+            "run); it is required to generate C2PA signing keys. "
+            "Install OpenSSL and retry.";
+    return false;
+  }
+  return true;
+#endif
+}
+
 
 bool c2pa_sign_wav(const std::vector<unsigned char> &input,
                    const ProvenanceInfo &provenance,
                    std::vector<unsigned char> &output, std::string &error) {
-  std::string dir = c2pa_key_dir();
-  if (dir.empty()) {
-    error = "no home directory found for C2PA keys; set TORTOISE_C2PA_HOME";
+#if defined(_WIN32)
+  std::string dir = provisioned_key_dir(error);
+  if (dir.empty()) return false;
+  std::string leaf_pem = dir + "\\leaf.pem";
+  std::string leaf_key = dir + "\\leaf.key";
+  if (!file_exists(leaf_pem) || !file_exists(leaf_key)) {
+    error = "C2PA key generation is not supported on this platform; "
+            "provide leaf.pem and leaf.key in TORTOISE_C2PA_HOME";
     return false;
   }
-  if (!ensure_root(dir, error)) return false;
-  std::string leaf_pem, leaf_key;
-  if (!issue_leaf(dir, leaf_pem, leaf_key, error)) return false;
+#else
+  EphemeralKeys keys;
+  if (!make_temp_dir(keys.dir, error)) return false;
+  if (!generate_ephemeral_keys(keys, error)) return false;
+  std::string leaf_pem = keys.leaf_pem;
+  std::string leaf_key = keys.leaf_key;
+#endif
 
   std::string cert_pem, private_key;
   if (!read_text_file(leaf_pem, cert_pem) ||
       !read_text_file(leaf_key, private_key)) {
-    error = "could not read generated C2PA signing key in " + dir;
+#if defined(_WIN32)
+    error = "could not read C2PA signing key in " + dir;
+#else
+    error = "could not read generated C2PA signing key";
+#endif
     return false;
   }
 
