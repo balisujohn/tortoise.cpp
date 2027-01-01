@@ -1,0 +1,9 @@
+# Spike fixtures and build artifacts — never commit private keys.
+certs/*.key
+certs/*.csr
+certs/*.srl
+out/
+/tools/
+sign-*.log
+validate-*.log
+c2patool-src/target/

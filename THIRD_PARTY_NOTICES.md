@@ -39,7 +39,8 @@ License fields parsed from every vendored crate's `Cargo.toml`
 - **tortoise-tts** (model architecture / weight source) — Apache-2.0.
   See `README.md`.
 - At runtime, C2PA signing uses the system `openssl` command only to
-  generate the user's local root CA and per-run leaf certificate
-  (first run and per output respectively). Signing itself happens
-  in-process via the vendored FFI. The `openssl` command is a
-  user-system dependency, not a vendored component.
+  generate a throwaway root CA and leaf certificate for each output
+  file, in a temporary directory that is deleted after signing.
+  Signing itself happens in-process via the vendored FFI. The
+  `openssl` command is a user-system dependency, not a vendored
+  component.
