@@ -2,6 +2,9 @@
 
 **/*.rs.bk
 **/*.tmp*
+# openssl-src ships Configurations/*.tmpl templates (matched by the
+# pattern above); they are source files required to build OpenSSL.
+!**/*.tmpl
 
 .DS_Store
 .idea
@@ -68,3 +71,11 @@ cli/target
 *.PDF
 *.BIN
 *.ZIP
+
+# NOTE: .cargo-checksum.json entries for files not needed to build
+# (test fixtures, docs, prebuilt Windows libraries, ...) have been
+# pruned, because Cargo verifies every listed file's checksum and
+# those files are intentionally not committed. If you re-run
+# `cargo vendor`, re-prune the checksum files the same way (keep
+# build/, *.tmpl and openssl-src/openssl/tools/ inputs) or a fresh
+# clone will fail on a missing checksum file.

@@ -3,7 +3,7 @@ certs/*.key
 certs/*.csr
 certs/*.srl
 out/
-tools/
+/tools/
 sign-*.log
 validate-*.log
 c2patool-src/target/

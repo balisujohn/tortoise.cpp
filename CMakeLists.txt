@@ -77,6 +77,12 @@ ExternalProject_Add(c2pa_c_ffi_ext
   SOURCE_DIR ${C2PA_SOURCE_DIR}
   CONFIGURE_COMMAND ""
   BUILD_IN_SOURCE FALSE
+  # Cargo discovers .cargo/config.toml (the vendored-sources
+  # replacement) by walking up from the current directory, not from
+  # --manifest-path. Without this, Cargo runs in the ExternalProject
+  # build directory and fails with "no matching package named
+  # c2pa_cbor".
+  WORKING_DIRECTORY ${C2PA_SOURCE_DIR}
   BUILD_COMMAND
     ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${C2PA_TARGET_DIR}
     ${CARGO_EXECUTABLE} build -p c2pa-c-ffi --offline --locked

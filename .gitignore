@@ -1,4 +1,11 @@
 build/
+# Vendored crates ship build/*.rs build scripts (thiserror, openssl-sys,
+# rustversion, fluent-uri) that are required to build from vendored
+# sources, so re-include build/ dirs under vendor/ trees only. The
+# directory itself must be re-included first, otherwise git does not
+# descend into it. Top-level and other build/ dirs stay ignored.
+!**/vendor/**/build/
+!**/vendor/**/build/**
 build-c2pa/
 build-debug/
 build-release/
